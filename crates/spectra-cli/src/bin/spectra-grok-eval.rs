@@ -301,7 +301,19 @@ fn api_key(env_file: &Path) -> Result<String, Box<dyn std::error::Error>> {
     {
         return Ok(key);
     }
-    for line in fs::read_to_string(env_file)?.lines() {
+    let contents = fs::read_to_string(env_file)?;
+    if let Some(value) = parse_api_key(&contents) {
+        return Ok(value.to_owned());
+    }
+    Err(format!(
+        "XAI_KEY was not found in the environment or {}",
+        env_file.display()
+    )
+    .into())
+}
+
+fn parse_api_key(contents: &str) -> Option<&str> {
+    for line in contents.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -310,15 +322,11 @@ fn api_key(env_file: &Path) -> Result<String, Box<dyn std::error::Error>> {
         if let Some(value) = line.strip_prefix("XAI_KEY=") {
             let value = value.trim().trim_matches(['\'', '"']);
             if !value.is_empty() {
-                return Ok(value.to_owned());
+                return Some(value);
             }
         }
     }
-    Err(format!(
-        "XAI_KEY was not found in the environment or {}",
-        env_file.display()
-    )
-    .into())
+    None
 }
 
 fn resolve_artifact(value: &str, results_root: &Path) -> PathBuf {
@@ -454,15 +462,7 @@ mod tests {
 
     #[test]
     fn api_key_parser_accepts_export_and_quotes() {
-        let root = std::env::temp_dir().join(format!(
-            "spectra-grok-env-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::write(&root, "export XAI_KEY='test-key'\n").unwrap();
-        assert_eq!(api_key(&root).unwrap(), "test-key");
-        fs::remove_file(root).unwrap();
+        assert_eq!(parse_api_key("export XAI_KEY='test-key'"), Some("test-key"));
+        assert_eq!(parse_api_key("# XAI_KEY=ignored\nXAI_KEY=''"), None);
     }
 }

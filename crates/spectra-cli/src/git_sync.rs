@@ -207,17 +207,38 @@ mod tests {
 
     static NEXT_TEMP_ROOT: AtomicU64 = AtomicU64::new(0);
 
-    #[test]
-    fn install_is_idempotent_and_remove_preserves_user_hook() {
+    fn fixture_repo(hooks_path: &str) -> PathBuf {
         let root = temp_root();
         fs::create_dir_all(&root).unwrap();
-        let initialized = Command::new("git")
-            .args(["init", "--quiet"])
-            .current_dir(&root)
-            .status()
-            .unwrap();
-        assert!(initialized.success());
+        for args in [
+            &["init", "--quiet", "--template="][..],
+            &["config", "--local", "core.hooksPath", hooks_path],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .env_remove("GIT_DIR")
+                    .env_remove("GIT_WORK_TREE")
+                    .env_remove("GIT_COMMON_DIR")
+                    .current_dir(&root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        // Check the resolved destination before letting the installer write.
+        assert_eq!(
+            hooks_dir(&root).unwrap(),
+            root.canonicalize().unwrap().join(hooks_path)
+        );
+        root
+    }
+
+    #[test]
+    fn install_is_idempotent_and_remove_preserves_user_hook() {
+        let root = fixture_repo(".git/hooks");
         let hooks = root.join(".git/hooks");
+        fs::create_dir_all(&hooks).unwrap();
         let checkout = hooks.join("post-checkout");
         fs::write(&checkout, "#!/bin/sh\necho user-hook\n").unwrap();
 
@@ -249,25 +270,7 @@ mod tests {
 
     #[test]
     fn install_honors_a_repository_hooks_path() {
-        let root = temp_root();
-        fs::create_dir_all(&root).unwrap();
-        assert!(
-            Command::new("git")
-                .args(["init", "--quiet"])
-                .current_dir(&root)
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            Command::new("git")
-                .args(["config", "core.hooksPath", ".custom-hooks"])
-                .current_dir(&root)
-                .status()
-                .unwrap()
-                .success()
-        );
-
+        let root = fixture_repo(".custom-hooks");
         let report = install(&root).unwrap();
         assert_eq!(
             report.hooks_dir,

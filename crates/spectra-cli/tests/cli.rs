@@ -226,16 +226,28 @@ fn concurrent_sync_processes_serialize_index_and_ledger_writes() {
 #[test]
 fn git_autosync_fallback_executes_a_quiet_background_sync() {
     let root = fixture();
-    assert!(
-        Command::new("git")
-            .args(["init", "--quiet"])
+    let in_fixture = |program: &Path| {
+        let mut command = Command::new(program);
+        command
             .current_dir(&root)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+            .env("GIT_CONFIG_VALUE_0", root.join(".git/hooks"));
+        command
+    };
+    assert!(
+        in_fixture(Path::new("git"))
+            .args(["init", "--quiet", "--template="])
             .status()
             .unwrap()
             .success()
     );
     let binary = PathBuf::from(env!("CARGO_BIN_EXE_spectra"));
-    let installed = Command::new(&binary)
+    let installed = in_fixture(&binary)
         .args(["autosync", "install", root.to_str().unwrap()])
         .output()
         .unwrap();
@@ -244,7 +256,7 @@ fn git_autosync_fallback_executes_a_quiet_background_sync() {
         "{}",
         String::from_utf8_lossy(&installed.stderr)
     );
-    let status = Command::new(&binary)
+    let status = in_fixture(&binary)
         .args(["autosync", "status", root.to_str().unwrap()])
         .output()
         .unwrap();
@@ -256,8 +268,7 @@ fn git_autosync_fallback_executes_a_quiet_background_sync() {
     ));
     let hook = root.join(".git/hooks/post-checkout");
     assert!(
-        Command::new(&hook)
-            .current_dir(&root)
+        in_fixture(&hook)
             .env("PATH", std::env::join_paths(paths).unwrap())
             .status()
             .unwrap()
@@ -276,7 +287,7 @@ fn git_autosync_fallback_executes_a_quiet_background_sync() {
         thread::sleep(Duration::from_millis(25));
     }
 
-    let removed = Command::new(&binary)
+    let removed = in_fixture(&binary)
         .args(["autosync", "remove", root.to_str().unwrap()])
         .output()
         .unwrap();
@@ -291,7 +302,12 @@ fn rejects_node_budgets_outside_the_public_contract() {
         .args(["map", "query", "--max-nodes", "97"])
         .output()
         .unwrap();
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("--max-nodes") && error.contains("1..=96"),
+        "{error}"
+    );
 }
 
 #[test]
