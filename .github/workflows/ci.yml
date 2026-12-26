@@ -18,6 +18,9 @@ jobs:
           toolchain: 1.88.0
           components: rustfmt, clippy
       - run: cargo fmt --check
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          save-if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/master' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   verify:
