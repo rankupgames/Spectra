@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   quality:
-    name: Format, lint, and release build
+    name: Format and lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +19,6 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --release --workspace --locked
 
   test:
     name: Test (${{ matrix.os }})
@@ -34,5 +33,4 @@ jobs:
         with:
           toolchain: 1.88.0
       - run: cargo test --workspace --locked
-      - run: cargo test --workspace --locked -- --test-threads=1
       - run: cargo build --release --workspace --locked
