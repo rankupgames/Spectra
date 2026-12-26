@@ -20,17 +20,20 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  test:
-    name: Test (${{ matrix.os }})
+  verify:
+    name: ${{ matrix.task }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        task: [Test, Release]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.88.0
-      - run: cargo test --workspace --locked
-      - run: cargo build --release --workspace --locked
+      - if: matrix.task == 'Test'
+        run: cargo test --workspace --locked
+      - if: matrix.task == 'Release'
+        run: cargo build --release --workspace --locked
