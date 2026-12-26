@@ -4,7 +4,7 @@ use std::{
     io::Write,
     path::Path,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use atomic_write_file::AtomicWriteFile;
@@ -254,6 +254,33 @@ fn transaction<T>(
     })
 }
 
+#[derive(Default)]
+struct LockWait {
+    modified: Option<SystemTime>,
+    last_progress: Duration,
+}
+
+impl LockWait {
+    fn retry_delay(&mut self, elapsed: Duration, modified: Option<SystemTime>) -> Option<Duration> {
+        // Each writer creates a fresh lock. Reset the stall timer on a
+        // handoff, while keeping a deadline for the whole queue.
+        if modified.is_some() && modified != self.modified {
+            self.modified = modified;
+            self.last_progress = elapsed;
+        }
+        let stalled = elapsed - self.last_progress;
+        if stalled >= Duration::from_secs(2) || elapsed >= Duration::from_secs(8) {
+            return None;
+        }
+        let millis = if stalled < Duration::from_millis(20) {
+            2
+        } else {
+            12
+        };
+        Some(Duration::from_millis(millis))
+    }
+}
+
 fn with_lock<T>(
     project: &Path,
     operation: impl FnOnce() -> Result<T, Box<dyn std::error::Error>>,
@@ -262,30 +289,30 @@ fn with_lock<T>(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut acquired = false;
-    for _ in 0..1_000 {
+    let started = Instant::now();
+    let mut wait = LockWait::default();
+    loop {
         match OpenOptions::new().create_new(true).write(true).open(&path) {
             Ok(mut file) => {
                 writeln!(file, "{}", std::process::id())?;
-                acquired = true;
                 break;
             }
             Err(error) if is_lock_contention(&error) => {
-                let stale = fs::metadata(&path)
-                    .and_then(|metadata| metadata.modified())
-                    .and_then(|modified| modified.elapsed().map_err(std::io::Error::other))
-                    .is_ok_and(|age| age > Duration::from_secs(30));
-                if stale {
-                    let _ = fs::remove_file(&path);
-                } else {
-                    thread::sleep(Duration::from_millis(2));
+                let modified = fs::metadata(&path).and_then(|entry| entry.modified()).ok();
+                let delay = wait
+                    .retry_delay(started.elapsed(), modified)
+                    .ok_or("timed out acquiring context runtime lock")?;
+                if modified
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age > Duration::from_secs(30))
+                    && fs::remove_file(&path).is_ok()
+                {
+                    continue;
                 }
+                thread::sleep(delay);
             }
             Err(error) => return Err(error.into()),
         }
-    }
-    if !acquired {
-        return Err("timed out acquiring context runtime lock".into());
     }
     let result = operation();
     let unlock = fs::remove_file(&path);
@@ -504,6 +531,33 @@ mod tests {
     }
 
     #[test]
+    fn lock_handoffs_extend_the_stall_timeout_but_not_the_queue_deadline() {
+        let mut wait = LockWait::default();
+        for second in 0..8 {
+            let elapsed = Duration::from_secs(second);
+            assert!(
+                wait.retry_delay(elapsed, Some(UNIX_EPOCH + elapsed))
+                    .is_some()
+            );
+        }
+        let end = Duration::from_secs(8);
+        assert!(wait.retry_delay(end, Some(UNIX_EPOCH + end)).is_none());
+
+        let mut stalled = LockWait::default();
+        assert!(
+            stalled
+                .retry_delay(Duration::ZERO, Some(UNIX_EPOCH))
+                .is_some()
+        );
+        assert!(stalled.retry_delay(Duration::from_secs(1), None).is_some());
+        assert!(
+            stalled
+                .retry_delay(Duration::from_secs(2), Some(UNIX_EPOCH))
+                .is_none()
+        );
+    }
+
+    #[test]
     fn concurrent_receipt_writers_preserve_each_delivery() {
         let project = temp_project("concurrent");
         let source = LedgerSource {
@@ -524,7 +578,9 @@ mod tests {
             })
             .collect::<Vec<_>>();
         for handle in handles {
-            assert_eq!(handle.join().unwrap().packed.records.len(), 1);
+            let delivery = handle.join().unwrap();
+            assert_eq!(delivery.packed.records.len(), 1);
+            assert_eq!(delivery.effective_delivery, Delivery::Delta);
         }
         let receipts: ReceiptFile =
             serde_json::from_slice(&fs::read(project.join(RECEIPTS_PATH)).unwrap()).unwrap();

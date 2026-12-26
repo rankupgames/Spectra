@@ -308,14 +308,13 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn frozen_holdout_expands_to_twenty_repositories_and_one_hundred_tasks() {
+    fn frozen_holdout_pins_twenty_repositories_and_five_task_templates() {
         let manifest: Value =
             serde_json::from_str(include_str!("../../../../benchmarks/v0.4-holdout.json")).unwrap();
         let repositories = manifest["repositories"].as_array().unwrap();
         let templates = manifest["task_templates"].as_array().unwrap();
         assert_eq!(repositories.len(), 20);
         assert_eq!(templates.len(), 5);
-        assert_eq!(repositories.len() * templates.len(), 100);
         assert_eq!(
             repositories
                 .iter()

@@ -1885,7 +1885,17 @@ mod tests {
 
     fn git(root: &Path, args: &[&str]) {
         let output = Command::new("git")
-            .args(["-C"])
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .args([
+                "-c",
+                "core.hooksPath=.git/hooks",
+                "-c",
+                "commit.gpgSign=false",
+                "-C",
+            ])
             .arg(root)
             .args(args)
             .output()
@@ -2059,7 +2069,7 @@ mod tests {
     fn changes_cover_git_worktree_explicit_paths_tests_and_ledger_fallback() {
         let root = temp_root("changes-test");
         efficiency_fixture(&root);
-        git(&root, &["init", "-q"]);
+        git(&root, &["init", "-q", "--template="]);
         git(&root, &["add", "."]);
         git(
             &root,
@@ -2399,7 +2409,7 @@ mod tests {
     }
 
     #[test]
-    fn frozen_efficiency_scenarios_reduce_median_tool_calls_by_forty_percent() {
+    fn frozen_scenario_counts_meet_the_forty_percent_median_target() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../benchmarks/fixtures/efficiency-tool-scenarios.json"
         ))
@@ -2411,9 +2421,10 @@ mod tests {
             .iter()
             .map(|scenario| {
                 assert!(!scenario["required_facts"].as_array().unwrap().is_empty());
-                let baseline = scenario["baseline_calls"].as_f64().unwrap();
-                let composite = scenario["composite_calls"].as_f64().unwrap();
-                1.0 - composite / baseline
+                let baseline = scenario["baseline_calls"].as_u64().unwrap();
+                let composite = scenario["composite_calls"].as_u64().unwrap();
+                assert!(baseline > 0 && composite > 0);
+                1.0 - composite as f64 / baseline as f64
             })
             .collect::<Vec<_>>();
         reductions.sort_by(f64::total_cmp);
